@@ -1,0 +1,24 @@
+[package]
+name = "ai-fit"
+version = "1.0.0"
+edition = "2024"
+description = "Local AI hardware profiler and fit checker"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/stacked-gg/ai-fit"
+readme = "README.md"
+keywords = ["llm", "gguf", "vram", "gpu", "hardware"]
+categories = ["command-line-utilities", "hardware-support"]
+
+[lib]
+name = "ai_fit"
+
+[[bin]]
+name = "ai-fit"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
