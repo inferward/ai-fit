@@ -10,10 +10,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
-      - run: rustup update stable && rustup default stable && rustup component add clippy
-      - run: cargo test --locked
+      - run: rustup update stable && rustup default stable && rustup component add clippy rustfmt
+      - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --locked --lib --no-default-features -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+      - name: Report binary size
+        run: |
+          binary=target/release/ai-fit
+          [ -f "$binary.exe" ] && binary="$binary.exe"
+          echo "ai-fit on ${{ matrix.os }}: $(wc -c < "$binary") bytes" | tee -a "$GITHUB_STEP_SUMMARY"

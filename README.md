@@ -1,122 +1,173 @@
 # ai-fit
 
-[![CI](https://github.com/stacked-gg/ai-fit/actions/workflows/ci.yml/badge.svg)](https://github.com/stacked-gg/ai-fit/actions/workflows/ci.yml)
+[![CI](https://github.com/nandor-gulyas/ai-fit/actions/workflows/ci.yml/badge.svg)](https://github.com/nandor-gulyas/ai-fit/actions/workflows/ci.yml)
 ![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)
 
-**Which local LLM fits on this machine right now, without making it lag?**
+Tells you which local LLM fits in the VRAM and RAM you have free right now, and what to pass to `-ngl`.
 
-One command, about 40 ms, one JSON answer. A 0.3 MB binary with zero crate dependencies.
+Free VRAM on a desktop is never what the box says. A 6 GB RTX 2060 has about 4.5 GB left with a browser and Discord open, so ai-fit asks the driver instead of assuming an empty card.
 
-A model that fits on paper can still freeze a PC when a game and a browser already hold half the VRAM. `ai-fit` looks at what is free at this moment, keeps a safety margin, and tells your app where to run the model: on the GPU, split between GPU and RAM, on the CPU, or in the cloud.
+```
+$ ai-fit check --model qwen2.5-7b --ctx 16384 --kv-quant q8_0
+Qwen 2.5 7B  Q4_K_M  context 16384  KV cache q8_0
 
-This is a real result from a desktop with an RTX 2060 6 GB and 16 GB of RAM, with everyday apps open and 3.7 GiB of VRAM free (Q4_K_M, 8k context):
+PARTIAL OFFLOAD  22 of 28 layers on the GPU, 6 in RAM
 
-| Model | Answer | Layers on GPU |
-|---|---|---|
-| 1B | `gpu` | 29 of 29 |
-| 3B | `partial_offload` | 33 of 37 |
-| 8B and larger | `cloud` | not enough free memory |
+  Weights (file size)              4461 MiB
+  KV cache (all layers)             476 MiB
 
-Close or open something heavy, run it again, and the answer can change, because it depends on what is free right now.
+VRAM   NVIDIA GeForce RTX 2060
+  Free now                         4561 MiB
+  WDDM reserve                     -450 MiB
+  Driver context                   -150 MiB
+  Compute buffer                   -225 MiB
+  Output layer                     -426 MiB
+  Weights, 22 layers              -2934 MiB
+  KV cache, 22 layers              -374 MiB
+  Left over                           1 MiB
 
-## Why use it
+RAM
+  Available now                    7685 MiB
+  Kept free                       -1024 MiB
+  Server process                   -512 MiB
+  Weights in RAM                  -1101 MiB
+  KV cache in RAM                  -102 MiB
+  Left over                        4946 MiB
 
-- **Live numbers.** Free VRAM comes from NVML or the operating system, not from a table of GPU specs.
-- **Ready for llama.cpp.** `gpu_layers` is the value to pass to `-ngl`.
-- **Easy to embed.** Call the binary from Tauri, Electron or Python, or use it as a Rust crate.
-- **Battery aware.** It avoids draining a laptop with CPU inference.
-- **Private.** It makes no network requests.
+Warning: Layers in RAM run on the CPU. Expect far lower speed than full GPU
+
+llama-server -m qwen2.5-7b-Q4_K_M.gguf -ngl 23 -c 16384 -np 1 -fa on --cache-type-k q8_0 --cache-type-v q8_0 --cache-ram 0
+```
+
+Offline, no telemetry, one 0.6 MB binary.
 
 ## Install
 
 ```
-cargo install --git https://github.com/stacked-gg/ai-fit
+cargo install --git https://github.com/nandor-gulyas/ai-fit
 ```
 
 ## Usage
 
 ```
-ai-fit                                   check common sizes from 1B to 70B
-ai-fit --params 8B --quant Q4_K_M        check one model
-ai-fit --params 8B --context 32k --pretty
+ai-fit scan                                     all built-in models
+ai-fit scan --ctx 32768 --quant Q4_K_M,Q8_0
+ai-fit check --model llama3.1-8b --ctx 16384    breakdown and llama-server command
+ai-fit hardware                                 GPU and RAM state
 ```
 
-The default output is one line of JSON on stdout. Errors go to stderr with a non-zero exit code. `--pretty` indents the same JSON for reading. Run `ai-fit --help` for every option.
+`scan` picks the most precise quant that runs fully on the GPU (Q3_K_M or better) and falls back to Q4_K_M.
 
-Shortened output of `ai-fit --params 3B --pretty`:
+For a model that isn't built in, take these from its `config.json`:
+
+```
+ai-fit check --params-b 8.03 --layers 32 --kv-heads 8 --head-dim 128
+```
+
+`--simulate-vram-mb` and `--simulate-ram-mb` plan for a different machine. Sizes are in MiB.
+
+Exit codes: 0 fits, 1 error, 2 does not fit, 3 not fully on the GPU (only with `--strict-gpu`).
+
+### JSON
+
+Add `--json` to any command. Shortened:
 
 ```json
 {
-  "fit": {
-    "placement": "partial_offload",
-    "reason": "fits",
-    "gpu_index": 0,
-    "gpu_layers": 34,
-    "total_layers": 37
-  }
+  "schema_version": "2.0",
+  "tool_version": "2.0.0",
+  "timestamp_unix": 1798376100,
+  "hardware": { "os": "windows", "backend": "cuda", "gpus": [], "ram": {} },
+  "constraints": {
+    "ctx_len": 8192,
+    "kv_quant": "f16",
+    "vram_reserve_bytes": 471859200,
+    "ram_reserve_bytes": 1073741824
+  },
+  "results": [
+    {
+      "quant": "Q4_K_M",
+      "verdict": "full_gpu",
+      "recommended_gpu_layers": 28,
+      "total_layers": 28,
+      "ngl": 29,
+      "gpu": { "total_bytes": 3195174794, "headroom_bytes": 1115521142 },
+      "ram": { "total_bytes": 868489265, "shortfall_bytes": 0 }
+    }
+  ]
 }
 ```
 
-A `cloud` answer is a normal result, so the exit code is still 0. Its `reason` is one of `not_enough_memory`, `too_slow_on_host`, `cpu_too_old`, `on_battery` or `battery_low`.
+`verdict` is one of `full_gpu`, `partial_offload`, `cpu_only`, `does_not_fit`.
 
-### Python
-
-```python
-import json, subprocess
-
-report = json.loads(subprocess.check_output(["ai-fit", "--params", "8B"]))
-print(report["fit"]["placement"])
-```
-
-### Electron / Node
-
-```js
-const { execFileSync } = require("node:child_process");
-
-const report = JSON.parse(execFileSync("ai-fit", ["--params", "8B"]));
-console.log(report.fit.placement);
-```
-
-### Rust / Tauri
+### Library
 
 ```rust
-use ai_fit::{Model, Policy, Quant, check, probe};
+use ai_fit::{FitPlanner, FitRequest, HardwareProvider, Quant, SystemHardware, registry};
 
-let hardware = probe().expect("system memory is readable");
-let model = Model::new(8_000_000_000, Quant::find("Q4_K_M").unwrap(), 8192);
-let fit = check(&hardware, &model, &Policy::default());
-println!("{:?}", fit.placement);
+fn main() -> ai_fit::Result<()> {
+    let hardware = SystemHardware.snapshot()?;
+    let planner = FitPlanner::new(&hardware, FitRequest::default())?;
+    let report = planner.plan(registry::find("llama3.1-8b")?, Quant::Q4KM)?;
+    println!("{:?}, -ngl {}", report.verdict, report.ngl);
+    Ok(())
+}
 ```
 
-## How it decides
+`default-features = false` drops clap.
 
-- Memory need is weights, plus an f16 KV cache, plus a runtime allowance. It is an estimate. Pass `--layers` and `--kv-width` for a closer one.
-- 10% of VRAM (at least 512 MiB) and 10% of RAM (at least 1.5 GiB) stay free for the rest of the system.
-- At most 6 GiB of weights may run from system RAM. Above that, it answers `cloud` because generation would be slow.
-- On battery it avoids CPU inference. At 20% charge or in battery saver mode it always answers `cloud`.
+## How it works
 
-## Support
+Weights use separate bits per weight for the embeddings, the output layer and the rest, since llama.cpp quantizes them differently. Compared with 32 published GGUF files the size is off by 1.7% at worst.
 
-| Platform | GPU source | Status |
+KV cache is `2 * layers * kv_heads * head_dim * ctx * bytes`, where bytes is 2 for f16, 34/32 for q8_0 and 18/32 for q4_0. Gemma is summed per layer because of its sliding window.
+
+`-ngl` counts the output layer, so a full offload of 32 layers is `-ngl 33`.
+
+On Windows 450 MiB of VRAM stays free by default. When VRAM runs out, WDDM moves things to shared memory instead of failing. On the 6 GB test card that started at about 5.8 GB in use: other programs lost their VRAM first, then shared memory grew. Change the margin with `--vram-reserve-mb`.
+
+The command includes `-np 1 --cache-ram 0`, because by default the server opens 4 slots and can cache up to 8 GiB of prompts in RAM.
+
+## Hardware support
+
+| Hardware | How it is read | State |
 |---|---|---|
-| Windows, NVIDIA | NVML | Tested on an RTX 2060, matches `nvidia-smi` |
-| Windows, AMD and Intel | DXGI and WDDM statistics | Written, not tested on real hardware |
-| Linux, NVIDIA | NVML | Written, not tested on real hardware |
-| Linux, AMD | sysfs | Written, not tested on real hardware |
-| Linux, Intel integrated | sysfs | Written, not tested on real hardware |
-| macOS | none | Not supported yet |
+| NVIDIA on Windows | Live VRAM from NVML | Tested on an RTX 2060 |
+| NVIDIA on Linux and WSL2 | Live VRAM from NVML | Builds, not tested on real hardware |
+| CPU and RAM | Live available RAM from the OS | Tested on Windows |
+| Apple Silicon | Live RAM, GPU limit estimated at 75% of it | Builds, not tested on real hardware |
+| AMD and Intel GPUs | Not read, planned as CPU only | Next step: live VRAM |
 
-CI runs the tests on Windows and Linux, but its machines have no GPU.
+## Accuracy
 
-## Roadmap / Contributions Welcome
+VRAM of the `llama-server` process (llama.cpp b13731, RTX 2060) next to the plan, in MiB:
 
-- **macOS and Apple Silicon.** Unified memory maps well to the existing integrated GPU path. The work is a new `src/platform/macos.rs` that provides `ram`, `gpus`, `power` and `Library`.
-- **AMD and Intel reports.** Run `ai-fit --pretty`, compare it with Task Manager or `rocm-smi`, and open an issue with both, even when they agree.
-- **Laptops.** Battery and hybrid graphics results from real machines.
-- **Real model loads.** Measured memory use from llama.cpp, to check the estimates against.
-- **Multiple GPUs.** Today the best single GPU is chosen. Splitting a model across cards is not supported.
+| Model | Context | KV | `-ngl` | Plan | Measured |
+|---|---|---|---|---|---|
+| Llama 3.1 8B | 8192 | f16 | 22 | 4043 | 3947 |
+| Llama 3.1 8B | 32768 | f16 | 14 | 4132 | 4085 |
+| Llama 3.1 8B | 32768 | q8_0 | 18 | 4123 | 4079 |
+| Qwen 2.5 7B | 16384 | q8_0 | 23 | 4110 | 4021 |
+| Mistral 7B | 16384 | f16 | 20 | 4063 | 3937 |
+| Llama 3.2 3B | 8192 | f16 | 29 | 3047 | 2969 |
+| Qwen 3 4B | 8192 | f16 | 37 | 3761 | 3685 |
+| Gemma 3 4B | 8192 | f16 | 35 | 2921 | 2863 |
+| Gemma 4 E4B | 8192 | f16 | 43 | 3229 | 3353 |
 
-Before a pull request, run `cargo test` and `cargo clippy --all-targets -- -D warnings`.
+Gemma 4 E4B is the one that goes over, by less than the reserve. Only the 8B runs used real weights. The others used files with the real header and zeroed tensors, which allocate the same buffers.
+
+## Limitations
+
+- Calibrated on one machine only: Windows 11, RTX 2060, driver 610.88. Other GPUs and drivers may need more or less.
+- `-ngl` and `-fa on` follow llama.cpp as of December 2026. Older builds may count layers differently.
+- One GPU per model, no splitting. mmproj, draft models and LoRA are not counted.
+- Small Macs may give the GPU less than 75% of RAM.
+
+If you have numbers from a `llama-server` log that disagree with `ai-fit check`, please open an issue.
+
+## Upgrading from 1.0
+
+Everything changed: output is a table unless you pass `--json`, the JSON layout and Rust API are new, `--params 8B` is now `check --model` or `--params-b`, and bad arguments exit with 1. AMD/Intel detection, battery rules, the `cloud` answer and the less common quants were removed.
 
 ## License
 
