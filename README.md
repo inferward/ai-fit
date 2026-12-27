@@ -1,6 +1,6 @@
 # ai-fit
 
-[![CI](https://github.com/nandor-gulyas/ai-fit/actions/workflows/ci.yml/badge.svg)](https://github.com/nandor-gulyas/ai-fit/actions/workflows/ci.yml)
+[![CI](https://github.com/inferward/ai-fit/actions/workflows/ci.yml/badge.svg)](https://github.com/inferward/ai-fit/actions/workflows/ci.yml)
 ![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)
 
 Tells you which local LLM fits in the VRAM and RAM you have free right now, and what to pass to `-ngl`.
@@ -44,7 +44,7 @@ Offline, no telemetry, one 0.6 MB binary.
 ## Install
 
 ```
-cargo install --git https://github.com/nandor-gulyas/ai-fit
+cargo install --git https://github.com/inferward/ai-fit
 ```
 
 ## Usage
